@@ -3,16 +3,17 @@
 import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
 import { setInstallmentPaidRow } from './financing'
-import { todaySaoPaulo } from './financing-shared'
+import { isPerson, todaySaoPaulo } from './financing-shared'
 import type { ActionResult } from './types'
 
 const IdSchema = z.number().int().positive()
 
-export async function setInstallmentPaid(id: unknown, paid: unknown): Promise<ActionResult> {
+/** paidBy: 'vi' ou 'gabi' marca como pago por essa pessoa; null volta para em aberto. */
+export async function setInstallmentPaid(id: unknown, paidBy: unknown): Promise<ActionResult> {
   const pid = IdSchema.safeParse(id)
-  if (!pid.success || typeof paid !== 'boolean') return { ok: false, error: 'dados inválidos' }
+  if (!pid.success || !(paidBy === null || isPerson(paidBy))) return { ok: false, error: 'dados inválidos' }
   try {
-    await setInstallmentPaidRow(pid.data, paid, paid ? todaySaoPaulo() : null)
+    await setInstallmentPaidRow(pid.data, paidBy, todaySaoPaulo())
     revalidatePath('/financiamento')
     return { ok: true }
   } catch (err) {

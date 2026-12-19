@@ -12,12 +12,17 @@ export default async function FinanciamentoPage() {
         <h1 className="text-2xl font-bold text-white">Financiamento do laser</h1>
         <p className="text-sm text-slate-400 mt-1">
           {data
-            ? `${data.financing.creditor} · ${data.financing.reference ?? ''} · pagador ${data.financing.payer}`
+            ? `Investimento do laser dividido meio a meio entre Vi e Gabi · boletos da ${data.financing.creditor} (${data.financing.reference ?? ''})`
             : 'Boletos do laser, o que já foi pago e o que falta.'}
         </p>
       </div>
       {data ? (
-        <FinancingView financing={data.financing} installments={data.installments} today={todaySaoPaulo()} />
+        <FinancingView
+          financing={data.financing}
+          installments={data.installments}
+          expenses={data.expenses}
+          today={todaySaoPaulo()}
+        />
       ) : (
         <p className="text-sm text-slate-500">Financiamento não encontrado.</p>
       )}
