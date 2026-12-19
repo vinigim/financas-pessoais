@@ -187,3 +187,28 @@ export function scheduleFor(name: string, group: string): Inflow[] | null {
   if (group === 'receber' && /casa/i.test(name)) return CASA_SCHEDULE
   return null
 }
+
+/** 'YYYY-MM' → índice de mês (ano*12 + mês-1). */
+export function keyIndex(key: string): number {
+  const [y, m] = key.split('-').map(Number)
+  return y * 12 + (m - 1)
+}
+
+export function indexKey(index: number): string {
+  return `${Math.floor(index / 12)}-${String((index % 12) + 1).padStart(2, '0')}`
+}
+
+/**
+ * Média mensal das parcelas de compras nos meses fechados da janela. Começa no
+ * primeiro mês com parcela, para os meses de antes do controle não puxarem a
+ * média para baixo.
+ */
+export function purchasesAverage(byMonth: { key: string; total: number }[], currentIndex: number, window: number) {
+  const totals = new Map(byMonth.map((m) => [keyIndex(m.key), m.total]))
+  const first = Math.min(...Array.from(totals.keys()))
+  const last = currentIndex - 1
+  if (!Number.isFinite(first) || first > last) return { average: 0, months: [] as string[] }
+  const start = window > 0 ? Math.max(first, last - window + 1) : first
+  const idx = Array.from({ length: last - start + 1 }, (_, k) => start + k)
+  return { average: average(idx.map((i) => totals.get(i) ?? 0)), months: idx.map(indexKey) }
+}
