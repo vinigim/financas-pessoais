@@ -50,12 +50,12 @@ const DEFAULTS: Settings = {
   monthlyReturn: 1,
   inflation: IPCA_MEDIA,
   extraReal: 0,
-  months: 24,
+  months: 36,
   included: {},
 }
 
 // Guardado só neste navegador: são premissas de simulação, não dados.
-const STORAGE_KEY = 'independencia-financeira-v1'
+const STORAGE_KEY = 'independencia-financeira-v2'
 
 const GROUP_TITLE: Record<string, string> = {
   aplicacoes: 'Dinheiro e aplicações',
