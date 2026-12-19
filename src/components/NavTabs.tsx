@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { Scale, Repeat, ShoppingBag, LogOut } from 'lucide-react'
+import { Scale, Repeat, ShoppingBag, Landmark, LogOut } from 'lucide-react'
 import { logout } from '@/lib/auth-actions'
 import { cn } from '@/lib/utils'
 
@@ -10,6 +10,7 @@ const TABS = [
   { href: '/acerto', label: 'Acerto', icon: Scale },
   { href: '/assinaturas', label: 'Assinaturas', icon: Repeat },
   { href: '/compras', label: 'Compras', icon: ShoppingBag },
+  { href: '/financiamento', label: 'Laser', icon: Landmark },
 ]
 
 export function NavTabs() {
