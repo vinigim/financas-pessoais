@@ -27,11 +27,20 @@ const LASER = {
   ],
 }
 
-function laserInstallments() {
+interface SeedRows {
+  docs: string[]
+  dues: string[]
+  seqs: number[]
+  paid: boolean[]
+  paidBy: (string | null)[]
+}
+
+function laserInstallments(): SeedRows {
   const docs: string[] = []
   const dues: string[] = []
   const seqs: number[] = []
   const paid: boolean[] = []
+  const paidBy: (string | null)[] = []
   for (let i = 0; i < LASER.months; i++) {
     const total = LASER.firstMonth.month - 1 + i
     const year = LASER.firstMonth.year + Math.floor(total / 12)
@@ -42,14 +51,135 @@ function laserInstallments() {
       docs.push(`${series}-${i + 1}`)
       dues.push(due)
       seqs.push(i * 2 + s + 1)
-      paid.push(due <= LASER.paidThrough)
+      const isPaid = due <= LASER.paidThrough
+      paid.push(isPaid)
+      paidBy.push(isPaid ? LASER.paidThroughBy : null)
     }
   }
-  return { docs, dues, seqs, paid }
+  return { docs, dues, seqs, paid, paidBy }
 }
 
-// Criadas sob demanda, como as outras tabelas. Na primeira vez, cadastra o
-// financiamento do laser com as 32 parcelas; depois disso não mexe mais nele.
+// Terreno comprado em conjunto por Vi e Gabi, R$ 170.000, dividido meio a meio.
+// Pagamentos já feitos (informados em 19/12/2026): Vi R$ 20.000 + R$ 10.000 e
+// Gabi R$ 14.000 + R$ 10.000 + R$ 3.400. O restante será quitado em parcelas
+// mensais iguais de dezembro/2026 a março/2027. Não há dia de vencimento
+// combinado: a data guardada é o último dia do mês e a tela mostra só o mês.
+const TERRENO = {
+  slug: 'terreno',
+  name: 'Terreno',
+  total: 170000,
+  firstMonth: { year: 2026, month: 12 },
+  months: 4,
+  payments: [
+    { description: 'Pagamento já feito', amount: 20000, paidBy: 'vi' },
+    { description: 'Pagamento já feito', amount: 10000, paidBy: 'vi' },
+    { description: 'Pagamento já feito', amount: 14000, paidBy: 'gabi' },
+    { description: 'Pagamento já feito', amount: 10000, paidBy: 'gabi' },
+    { description: 'Pagamento já feito', amount: 3400, paidBy: 'gabi' },
+  ],
+}
+
+function terrenoInstallments(): SeedRows & { amounts: number[] } {
+  const alreadyPaid = TERRENO.payments.reduce((s, p) => s + p.amount, 0)
+  const remainingCents = Math.round((TERRENO.total - alreadyPaid) * 100)
+  const baseCents = Math.floor(remainingCents / TERRENO.months)
+  const docs: string[] = []
+  const dues: string[] = []
+  const seqs: number[] = []
+  const amounts: number[] = []
+  for (let i = 0; i < TERRENO.months; i++) {
+    const total = TERRENO.firstMonth.month - 1 + i
+    const year = TERRENO.firstMonth.year + Math.floor(total / 12)
+    const month = (total % 12) + 1
+    const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate()
+    docs.push(String(i + 1))
+    dues.push(`${year}-${String(month).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`)
+    seqs.push(i + 1)
+    // Se não dividir exato, os centavos que sobram vão na última parcela.
+    const cents = i === TERRENO.months - 1 ? remainingCents - baseCents * (TERRENO.months - 1) : baseCents
+    amounts.push(cents / 100)
+  }
+  return {
+    docs,
+    dues,
+    seqs,
+    amounts,
+    paid: docs.map(() => false),
+    paidBy: docs.map(() => null),
+  }
+}
+
+interface Seed {
+  slug: string
+  name: string
+  creditor: string
+  payer: string
+  reference: string | null
+  lateFee: number
+  dailyInterest: number
+  rows: SeedRows & { amounts: number[] }
+  expenses: { description: string; amount: number; paidBy: string }[]
+}
+
+function seeds(): Seed[] {
+  const laser = laserInstallments()
+  return [
+    {
+      slug: LASER.slug,
+      name: LASER.name,
+      creditor: LASER.creditor,
+      payer: LASER.payer,
+      reference: LASER.reference,
+      lateFee: LASER.lateFee,
+      dailyInterest: LASER.dailyInterest,
+      rows: { ...laser, amounts: laser.docs.map(() => LASER.amount) },
+      expenses: LASER.expenses,
+    },
+    {
+      slug: TERRENO.slug,
+      name: TERRENO.name,
+      creditor: '',
+      payer: 'Vi e Gabi',
+      reference: null,
+      lateFee: 0,
+      dailyInterest: 0,
+      rows: terrenoInstallments(),
+      expenses: TERRENO.payments,
+    },
+  ]
+}
+
+/** Cadastra um financiamento com parcelas e despesas, só se o slug ainda não existir. */
+async function seedFinancing(seed: Seed): Promise<void> {
+  const { docs, dues, seqs, paid, paidBy, amounts } = seed.rows
+  const exDesc = seed.expenses.map((e) => e.description)
+  const exAmount = seed.expenses.map((e) => e.amount)
+  const exBy = seed.expenses.map((e) => e.paidBy)
+  // Um só comando: ou entra o financiamento com parcelas e despesas, ou nada.
+  await sql`
+    WITH f AS (
+      INSERT INTO financings (slug, name, creditor, payer, reference, late_fee, daily_interest)
+      VALUES (${seed.slug}, ${seed.name}, ${seed.creditor}, ${seed.payer},
+              ${seed.reference}, ${seed.lateFee}, ${seed.dailyInterest})
+      ON CONFLICT (slug) DO NOTHING
+      RETURNING id
+    ), inst AS (
+      INSERT INTO financing_installments (financing_id, seq, doc_number, due_date, amount, paid, paid_by)
+      SELECT f.id, p.seq, p.doc, p.due, p.amount, p.paid, p.paid_by
+      FROM f, unnest(${seqs}::int[], ${docs}::text[], ${dues}::date[], ${amounts}::numeric[],
+                     ${paid}::boolean[], ${paidBy}::text[])
+        AS p(seq, doc, due, amount, paid, paid_by)
+    )
+    INSERT INTO financing_expenses (financing_id, description, amount, paid_by)
+    SELECT f.id, e.description, e.amount, e.paid_by
+    FROM f, unnest(${exDesc}::text[], ${exAmount}::numeric[], ${exBy}::text[])
+      WITH ORDINALITY AS e(description, amount, paid_by, ord)
+    ORDER BY e.ord
+  `
+}
+
+// Criadas sob demanda, como as outras tabelas. Cadastra cada financiamento
+// (laser, terreno) na primeira vez que ele não existir; depois não mexe mais nele.
 let schemaReady: Promise<void> | null = null
 
 export function ensureFinancingSchema(): Promise<void> {
@@ -92,31 +222,7 @@ export function ensureFinancingSchema(): Promise<void> {
           created_at TIMESTAMPTZ DEFAULT NOW()
         )
       `
-      const { docs, dues, seqs, paid } = laserInstallments()
-      const exDesc = LASER.expenses.map((e) => e.description)
-      const exAmount = LASER.expenses.map((e) => e.amount)
-      const exBy = LASER.expenses.map((e) => e.paidBy)
-      // Um só comando: ou entra o financiamento com parcelas e despesas, ou nada.
-      await sql`
-        WITH f AS (
-          INSERT INTO financings (slug, name, creditor, payer, reference, late_fee, daily_interest)
-          VALUES (${LASER.slug}, ${LASER.name}, ${LASER.creditor}, ${LASER.payer},
-                  ${LASER.reference}, ${LASER.lateFee}, ${LASER.dailyInterest})
-          ON CONFLICT (slug) DO NOTHING
-          RETURNING id
-        ), inst AS (
-          INSERT INTO financing_installments (financing_id, seq, doc_number, due_date, amount, paid, paid_by)
-          SELECT f.id, p.seq, p.doc, p.due, ${LASER.amount}, p.paid,
-                 CASE WHEN p.paid THEN ${LASER.paidThroughBy}::text END
-          FROM f, unnest(${seqs}::int[], ${docs}::text[], ${dues}::date[], ${paid}::boolean[])
-            AS p(seq, doc, due, paid)
-        )
-        INSERT INTO financing_expenses (financing_id, description, amount, paid_by)
-        SELECT f.id, e.description, e.amount, e.paid_by
-        FROM f, unnest(${exDesc}::text[], ${exAmount}::numeric[], ${exBy}::text[])
-          WITH ORDINALITY AS e(description, amount, paid_by, ord)
-        ORDER BY e.ord
-      `
+      for (const seed of seeds()) await seedFinancing(seed)
     })().catch((err) => {
       schemaReady = null
       throw err

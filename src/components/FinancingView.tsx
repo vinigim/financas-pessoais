@@ -218,7 +218,22 @@ export function FinancingView({ financing, installments, expenses, today }: Prop
   )
 }
 
-function InstallmentRow({ inst, financing, today }: { inst: Installment; financing: Financing; today: string }) {
+export function InstallmentRow({
+  inst,
+  financing,
+  today,
+  label,
+  monthOnly = false,
+}: {
+  inst: Installment
+  financing: Financing
+  today: string
+  /** Nome da parcela na lista; padrão "Boleto <número>". */
+  label?: string
+  /** Mostra só o mês, sem dia de vencimento (quando não há dia combinado). */
+  monthOnly?: boolean
+}) {
+  const name = label ?? `Boleto ${inst.docNumber}`
   const router = useRouter()
   const [error, setError] = useState('')
   const [choosing, setChoosing] = useState(false)
@@ -237,7 +252,7 @@ function InstallmentRow({ inst, financing, today }: { inst: Installment; financi
 
   function handleClick() {
     if (inst.paid) {
-      if (confirm(`Desmarcar o boleto ${inst.docNumber} (${formatDate(inst.dueDate)}) como pago?`)) save(null)
+      if (confirm(`Desmarcar "${name}"${monthOnly ? '' : ` (${formatDate(inst.dueDate)})`} como pago?`)) save(null)
     } else {
       setChoosing((c) => !c)
     }
@@ -263,9 +278,9 @@ function InstallmentRow({ inst, financing, today }: { inst: Installment; financi
         </button>
         <div className="flex-1 min-w-0">
           <p className={cn('text-sm', inst.paid ? 'text-slate-400' : 'text-slate-100')}>
-            Boleto {inst.docNumber}{' '}
+            {name}{' '}
             <span className="text-xs text-slate-500">
-              · vence {formatDate(inst.dueDate)}
+              {monthOnly ? '' : `· vence ${formatDate(inst.dueDate)}`}
               {paidText}
             </span>
           </p>
