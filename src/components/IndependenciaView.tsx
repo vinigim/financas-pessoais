@@ -152,6 +152,7 @@ export function IndependenciaView({
   // As duas leituras de "ganhar da inflação em 5%", para comparar.
   const readings = [
     { label: 'Só repor a inflação', extra: 0, r: computeFire({ ...base, extraReal: 0 }) },
+    { label: 'Repor a inflação + 2% ao ano', extra: 2, r: computeFire({ ...base, extraReal: 2 }) },
     { label: 'Repor a inflação + 5% ao ano', extra: 5, r: computeFire({ ...base, extraReal: 5 }) },
   ]
 
@@ -273,9 +274,9 @@ export function IndependenciaView({
       </Card>
 
       {/* Duas leituras */}
-      <Card title='"Ganhar da inflação em 5%"'>
+      <Card title="Quanto ganhar acima da inflação">
         <p className="text-xs text-slate-400">
-          Com as premissas acima, as duas formas de ler essa meta. Mude o ganho real extra para usar outra.
+          Com as premissas acima, três metas de ganho acima da inflação. Toque numa para usar, ou mude o ganho real extra.
         </p>
         <div className="divide-y divide-slate-700/50">
           {readings.map((rd) => (
