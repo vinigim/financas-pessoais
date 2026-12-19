@@ -25,8 +25,87 @@ export async function initSchema(): Promise<void> {
   `
 }
 
+// Cópias pontuais de lançamentos pedidas pelo Vi, cada uma roda uma vez só
+// (marcada em app_seeds). O app não tem acesso manual ao banco, então ficam aqui.
+let acertoSeedsReady: Promise<void> | null = null
+
+function ensureAcertoSeeds(): Promise<void> {
+  if (!acertoSeedsReady) {
+    acertoSeedsReady = copyToDecember2026().catch((err) => {
+      // Nunca derruba a tela: só registra e tenta de novo na próxima instância.
+      console.error('acerto seed dezembro-2026 falhou', err)
+    })
+  }
+  return acertoSeedsReady
+}
+
+/**
+ * 19/12/2026: copiar para Dezembro 2026 os lançamentos do mês da lista que o Vi
+ * mandou (Daep 180, Pagamento Clélia −1.050, CapCut Gabi 65,90...), com os mesmos
+ * valores, menos "Fórmula Vicente Vi" e "Remedios Eva". Não repete o que
+ * dezembro já tem (mesma descrição).
+ */
+async function copyToDecember2026(): Promise<void> {
+  const KEY = 'acerto-dezembro-2026-copia'
+  await sql`CREATE TABLE IF NOT EXISTS app_seeds (key TEXT PRIMARY KEY, created_at TIMESTAMPTZ DEFAULT NOW())`
+  const done = await sql`SELECT 1 FROM app_seeds WHERE key = ${KEY}`
+  if (done.length > 0) return
+
+  // Mês de origem: o mais recente (fora dezembro/2026) que tem os lançamentos do print.
+  const [source] = await sql`
+    SELECT m.id, m.position FROM months m
+    WHERE lower(trim(m.label)) <> 'dezembro 2026'
+      AND EXISTS (SELECT 1 FROM expenses e WHERE e.month_id = m.id AND e.description ILIKE 'daep%' AND e.value = 180)
+      AND EXISTS (SELECT 1 FROM expenses e WHERE e.month_id = m.id AND e.description ILIKE 'pagamento cl_lia%' AND e.value = -1050)
+      AND EXISTS (SELECT 1 FROM expenses e WHERE e.month_id = m.id AND e.description ILIKE 'capcut gabi%' AND e.value = 65.90)
+    ORDER BY m.position DESC
+    LIMIT 1
+  `
+  if (!source) {
+    console.error('acerto seed: mês de origem não encontrado; nada copiado')
+    return
+  }
+
+  let [target] = await sql`SELECT id FROM months WHERE lower(trim(label)) = 'dezembro 2026' LIMIT 1`
+  if (!target) {
+    // Só cria dezembro se o mês de origem for o último da lista (dezembro vem logo depois).
+    const [{ max_pos }] = await sql`SELECT COALESCE(MAX(position), 0) AS max_pos FROM months`
+    if (Number(max_pos) !== Number(source.position)) {
+      console.error('acerto seed: dezembro não existe e o mês de origem não é o último; nada copiado')
+      return
+    }
+    ;[target] = await sql`
+      INSERT INTO months (label, position, initial_valor_a_pagar)
+      VALUES ('Dezembro 2026', ${Number(max_pos) + 1}, 0)
+      RETURNING id
+    `
+  }
+
+  // Um só comando: a marca e os lançamentos entram juntos, ou nada entra.
+  await sql`
+    WITH s AS (
+      INSERT INTO app_seeds (key) VALUES (${KEY}) ON CONFLICT (key) DO NOTHING RETURNING key
+    ),
+    base AS (
+      SELECT COALESCE(MAX(position), 0) AS p FROM expenses WHERE month_id = ${target.id}
+    )
+    INSERT INTO expenses (month_id, description, value, formula_string, position)
+    SELECT ${target.id}, e.description, e.value, e.formula_string,
+           base.p + ROW_NUMBER() OVER (ORDER BY e.position)
+    FROM s, base, expenses e
+    WHERE e.month_id = ${source.id}
+      AND e.description NOT ILIKE 'f_rmula vicente%'
+      AND e.description NOT ILIKE 'rem_dios eva%'
+      AND NOT EXISTS (
+        SELECT 1 FROM expenses d
+        WHERE d.month_id = ${target.id} AND lower(trim(d.description)) = lower(trim(e.description))
+      )
+  `
+}
+
 // Compute all blocks in order — valorAPagar chains from previous month's saldo.
 export async function getAllMonthBlocks(): Promise<MonthBlock[]> {
+  await ensureAcertoSeeds()
   const months = await sql`SELECT * FROM months ORDER BY position`
   const expenses = await sql`SELECT * FROM expenses ORDER BY month_id, position`
 
