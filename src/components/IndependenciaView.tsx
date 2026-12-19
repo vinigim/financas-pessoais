@@ -7,8 +7,10 @@ import {
   average,
   computeFire,
   defaultIncluded,
+  inflowsFutureValue,
   ipcaMedia,
   monthsForAverage,
+  scheduleFor,
   type FireResult,
   type MonthSpend,
 } from '@/lib/independencia-shared'
@@ -24,6 +26,7 @@ export interface InvestableAsset {
 interface Props {
   months: MonthSpend[]
   currentIndex: number
+  todayISO: string
   assets: InvestableAsset[]
 }
 
@@ -74,7 +77,7 @@ function parseNum(s: string): number {
   return Number.isFinite(n) ? n : 0
 }
 
-export function IndependenciaView({ months, currentIndex, assets }: Props) {
+export function IndependenciaView({ months, currentIndex, todayISO, assets }: Props) {
   const [s, setS] = useState<Settings>(DEFAULTS)
 
   useEffect(() => {
@@ -103,9 +106,28 @@ export function IndependenciaView({ months, currentIndex, assets }: Props) {
   const expense = manual ?? avgMine
 
   const isIncluded = (a: InvestableAsset) => s.included[a.key] ?? defaultIncluded(a.name, a.group)
-  const current = assets.filter(isIncluded).reduce((sum, a) => sum + Math.max(0, a.value), 0)
+  // Aplicado hoje rende desde já; o que tem cronograma (a casa) rende a partir de cada entrada.
+  const scheduled = assets
+    .filter(isIncluded)
+    .map((a) => ({ a, sched: scheduleFor(a.name, a.group) }))
+    .filter((x) => x.sched !== null)
+    .map(({ a, sched }) => ({ a, fv: inflowsFutureValue(sched!, todayISO, s.months, s.monthlyReturn) }))
+  const scheduledKeys = new Set(scheduled.map((x) => x.a.key))
+  const investedNow = assets
+    .filter((a) => isIncluded(a) && !scheduledKeys.has(a.key))
+    .reduce((sum, a) => sum + Math.max(0, a.value), 0)
+  const incomingNominal = scheduled.reduce((sum, x) => sum + x.fv.nominal, 0)
+  const inflowsAtTarget = scheduled.reduce((sum, x) => sum + x.fv.atTarget, 0)
+  const current = investedNow + incomingNominal
 
-  const base = { expense, monthlyReturn: s.monthlyReturn, inflation: s.inflation, current, months: s.months }
+  const base = {
+    expense,
+    monthlyReturn: s.monthlyReturn,
+    inflation: s.inflation,
+    current: investedNow,
+    inflowsAtTarget,
+    months: s.months,
+  }
   const res = computeFire({ ...base, extraReal: s.extraReal })
   // As duas leituras de "ganhar da inflação em 5%", para comparar.
   const readings = [
@@ -118,7 +140,7 @@ export function IndependenciaView({ months, currentIndex, assets }: Props) {
 
   return (
     <div className="space-y-4">
-      <Results res={res} current={current} months={s.months} progress={progress} />
+      <Results res={res} investedNow={investedNow} incoming={incomingNominal} months={s.months} progress={progress} />
 
       {/* Despesa */}
       <Card title="Despesa mensal">
@@ -248,8 +270,8 @@ export function IndependenciaView({ months, currentIndex, assets }: Props) {
       {/* O que conta */}
       <Card title="O que conta como já investido">
         <p className="text-xs text-slate-400">
-          Marque o que pode virar renda. Os valores vêm da aba Patrimônio e tudo que está marcado rende o mesmo{' '}
-          {pct(s.monthlyReturn)} ao mês até o fim do prazo.
+          Marque o que pode virar renda. Os valores vêm da aba Patrimônio. O que já está aplicado rende{' '}
+          {pct(s.monthlyReturn)} ao mês desde hoje; a venda da casa rende a partir de cada parcela recebida.
         </p>
         {groups.map((g) => (
           <div key={g} className="space-y-1">
@@ -265,7 +287,20 @@ export function IndependenciaView({ months, currentIndex, assets }: Props) {
                       onChange={(e) => update({ included: { ...s.included, [a.key]: e.target.checked } })}
                       className="accent-blue-500"
                     />
-                    {a.name}
+                    <span>
+                      {a.name}
+                      {scheduleFor(a.name, a.group) && (
+                        <span className="block text-xs text-slate-500">
+                          entra em parcelas e rende a partir de cada uma
+                          {(() => {
+                            const fv = inflowsFutureValue(scheduleFor(a.name, a.group)!, todayISO, s.months, s.monthlyReturn)
+                            return fv.pending.length
+                              ? ` · faltam ${fv.pending.filter((f) => f.amount > 0).length} entradas, ${formatBRL(fv.nominal)} líquido`
+                              : ' · nenhuma entrada pendente no prazo'
+                          })()}
+                        </span>
+                      )}
+                    </span>
                   </span>
                   <span className={cn('tabular-nums', isIncluded(a) ? 'text-slate-200' : 'text-slate-500')}>
                     {formatBRL(a.value)}
@@ -275,7 +310,7 @@ export function IndependenciaView({ months, currentIndex, assets }: Props) {
           </div>
         ))}
         <div className="flex items-baseline justify-between text-sm border-t border-slate-700/50 pt-3">
-          <span className="text-slate-400">Total marcado</span>
+          <span className="text-slate-400">Total marcado (aplicado + a receber no prazo)</span>
           <span className="text-lg font-bold text-white tabular-nums">{formatBRL(current)}</span>
         </div>
       </Card>
@@ -283,7 +318,19 @@ export function IndependenciaView({ months, currentIndex, assets }: Props) {
   )
 }
 
-function Results({ res, current, months, progress }: { res: FireResult; current: number; months: number; progress: number }) {
+function Results({
+  res,
+  investedNow,
+  incoming,
+  months,
+  progress,
+}: {
+  res: FireResult
+  investedNow: number
+  incoming: number
+  months: number
+  progress: number
+}) {
   if (!res.feasible) {
     return (
       <div className="rounded-xl bg-red-950/40 border border-red-800 p-4 text-sm text-red-200">
@@ -298,8 +345,9 @@ function Results({ res, current, months, progress }: { res: FireResult; current:
         <Stat label={`Precisa ter em ${months} meses`} value={formatBRL(res.target)} tone="text-white">
           {formatBRL(res.targetToday)} em valores de hoje · despesa de {formatBRL(res.expenseAtTarget)}/mês na época
         </Stat>
-        <Stat label="Já tem" value={formatBRL(current)} tone="text-emerald-400">
-          vira {formatBRL(res.currentAtTarget)} em {months} meses só rendendo
+        <Stat label="Já tem aplicado" value={formatBRL(investedNow)} tone="text-emerald-400">
+          {incoming > 0 ? `+ ${formatBRL(incoming)} a receber · ` : ''}vira {formatBRL(res.currentAtTarget)} em {months}{' '}
+          meses só rendendo
         </Stat>
         <Stat label="Investir por mês" value={formatBRL(res.monthlyContribution)} tone="text-blue-400">
           {res.monthlyContribution > 0

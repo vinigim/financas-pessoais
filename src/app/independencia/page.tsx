@@ -16,10 +16,13 @@ export default async function IndependenciaPage() {
   const months = blocks.map((b) => ({ label: b.monthLabel, total: b.totalDescontos, index: monthIndex(b.monthLabel) }))
 
   // Mês corrente no fuso de São Paulo: ele ainda está sendo lançado e fica fora da média.
-  const [y, m] = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit' })
-    .format(new Date())
-    .split('-')
-    .map(Number)
+  const todayISO = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Sao_Paulo',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date())
+  const [y, m] = todayISO.split('-').map(Number)
   const currentIndex = y * 12 + (m - 1)
 
   const assets: InvestableAsset[] = [
@@ -37,7 +40,7 @@ export default async function IndependenciaPage() {
           Quanto você precisa ter aplicado para o rendimento pagar as despesas e ainda repor a inflação.
         </p>
       </div>
-      <IndependenciaView months={months} currentIndex={currentIndex} assets={assets} />
+      <IndependenciaView months={months} currentIndex={currentIndex} todayISO={todayISO} assets={assets} />
     </main>
   )
 }

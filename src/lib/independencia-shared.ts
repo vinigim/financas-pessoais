@@ -57,6 +57,8 @@ export interface FireInput {
   extraReal: number
   /** Quanto já tem investido hoje. */
   current: number
+  /** Valor, no fim do prazo, de entradas futuras (ex.: parcelas da casa) já com o rendimento. */
+  inflowsAtTarget?: number
   /** Prazo em meses. */
   months: number
 }
@@ -76,7 +78,7 @@ export interface FireResult {
   target: number
   /** O mesmo valor em reais de hoje. */
   targetToday: number
-  /** Quanto o que já tem vira no fim do prazo, só rendendo. */
+  /** Quanto o que já tem (e o que vai entrar) vira no fim do prazo, só rendendo. */
   currentAtTarget: number
   /** Aporte mensal fixo, no fim de cada mês, para chegar lá. 0 se já chega sem aportar. */
   monthlyContribution: number
@@ -102,7 +104,7 @@ export function computeFire(inp: FireInput): FireResult {
   const target = feasible ? expenseAtTarget / withdraw : Infinity
   const targetToday = feasible ? inp.expense / withdraw : Infinity
   const growth = Math.pow(1 + r, inp.months)
-  const currentAtTarget = inp.current * growth
+  const currentAtTarget = inp.current * growth + (inp.inflowsAtTarget ?? 0)
   const annuity = r > 0 ? (growth - 1) / r : inp.months
   const gap = target - currentAtTarget
   const monthlyContribution = feasible ? Math.max(0, gap / annuity) : Infinity
@@ -127,4 +129,61 @@ export function defaultIncluded(name: string, group: string): boolean {
   if (group === 'aplicacoes') return true
   if (group === 'receber' && /casa/i.test(name)) return true // entra em parcelas até nov/2027
   return false
+}
+
+/** Uma entrada (ou saída, se negativa) com data, em ISO (aaaa-mm-dd). */
+export interface Inflow {
+  date: string
+  amount: number
+  label: string
+}
+
+/**
+ * Cronograma da venda da casa (contrato de 25/05/2026), só do Vi: 11 mensais de
+ * R$ 25.000 no dia 28 (jan a nov/2027), a semestral de R$ 70.000 em 28/05/2027 e
+ * R$ 15.000 de comissão da imobiliária que sai na última parcela.
+ */
+export const CASA_SCHEDULE: Inflow[] = [
+  ...Array.from({ length: 11 }, (_, k) => ({
+    date: `2027-${String(k + 1).padStart(2, '0')}-28`,
+    amount: 25000,
+    label: 'Parcela mensal',
+  })),
+  { date: '2027-05-28', amount: 70000, label: 'Parcela semestral' },
+  { date: '2027-11-28', amount: -15000, label: 'Comissão da imobiliária' },
+]
+
+const DAY = 86400000
+const MONTH_DAYS = 365.25 / 12
+
+/** Data ISO + n meses (mesmo dia). */
+export function addMonthsISO(iso: string, n: number): string {
+  const [y, m, d] = iso.split('-').map(Number)
+  const t = new Date(Date.UTC(y, m - 1 + n, d))
+  return t.toISOString().slice(0, 10)
+}
+
+/**
+ * Entradas que ainda vão acontecer até o fim do prazo e quanto elas valem lá,
+ * cada uma rendendo `monthlyReturn`% ao mês desde o dia em que entra.
+ */
+export function inflowsFutureValue(schedule: Inflow[], todayISO: string, months: number, monthlyReturn: number) {
+  const end = addMonthsISO(todayISO, months)
+  const r = monthlyReturn / 100
+  const pending = schedule
+    .filter((f) => f.date > todayISO && f.date <= end)
+    .sort((a, b) => a.date.localeCompare(b.date))
+  const nominal = pending.reduce((s, f) => s + f.amount, 0)
+  const endT = Date.parse(end)
+  const atTarget = pending.reduce((s, f) => {
+    const m = (endT - Date.parse(f.date)) / DAY / MONTH_DAYS
+    return s + f.amount * Math.pow(1 + r, m)
+  }, 0)
+  return { pending, nominal, atTarget, last: pending.length ? pending[pending.length - 1].date : null }
+}
+
+/** Itens do patrimônio que entram por cronograma em vez de estarem aplicados hoje. */
+export function scheduleFor(name: string, group: string): Inflow[] | null {
+  if (group === 'receber' && /casa/i.test(name)) return CASA_SCHEDULE
+  return null
 }
