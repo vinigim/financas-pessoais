@@ -16,6 +16,7 @@ import {
   type MonthSpend,
 } from '@/lib/independencia-shared'
 import { formatBRL, cn } from '@/lib/utils'
+import { SaudeFinanceira } from './SaudeFinanceira'
 
 export interface InvestableAsset {
   key: string
@@ -32,6 +33,8 @@ interface Props {
   subscriptionsMonthly: number
   subscriptionsCount: number
   purchaseMonths: { key: string; total: number }[]
+  netWorth: number
+  liquid: number
 }
 
 interface Settings {
@@ -93,6 +96,8 @@ export function IndependenciaView({
   subscriptionsMonthly,
   subscriptionsCount,
   purchaseMonths,
+  netWorth,
+  liquid,
 }: Props) {
   const [s, setS] = useState<Settings>(DEFAULTS)
 
@@ -162,6 +167,8 @@ export function IndependenciaView({
   return (
     <div className="space-y-4">
       <Results res={res} investedNow={investedNow} incoming={incomingNominal} months={s.months} progress={progress} />
+
+      <SaudeFinanceira netWorth={netWorth} liquid={liquid} expense={expense} progress={progress} />
 
       {/* Despesa */}
       <Card title="Despesa mensal">

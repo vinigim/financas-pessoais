@@ -1,6 +1,6 @@
 import { getAllMonthBlocks } from '@/lib/data'
 import { listNetWorthItems, listSharedInvestments } from '@/lib/patrimonio'
-import { itemShare } from '@/lib/patrimonio-shared'
+import { itemShare, netWorthTotals } from '@/lib/patrimonio-shared'
 import { monthIndex } from '@/lib/independencia-shared'
 import { listSubscriptions } from '@/lib/subscriptions'
 import { listPurchases } from '@/lib/purchases'
@@ -48,6 +48,13 @@ export default async function IndependenciaPage() {
     ...shared.map((s) => ({ key: `shared-${s.slug}`, name: `${s.name} (sua parte)`, group: 'shared', value: s.net })),
   ]
 
+  // Saúde financeira: patrimônio líquido (como na aba Patrimônio) e dinheiro que dá
+  // para usar já (aplicações sem FGTS e previdência).
+  const netWorth = netWorthTotals(items, shared).net
+  const liquid = items
+    .filter((i) => i.group === 'aplicacoes' && !/fgts|previd/i.test(i.name))
+    .reduce((sum, i) => sum + itemShare(i), 0)
+
   return (
     <main className="max-w-3xl mx-auto px-4 py-8 space-y-4">
       <div>
@@ -64,6 +71,8 @@ export default async function IndependenciaPage() {
         subscriptionsMonthly={subscriptionsMonthly}
         subscriptionsCount={active.length}
         purchaseMonths={purchaseMonths}
+        netWorth={netWorth}
+        liquid={liquid}
       />
     </main>
   )
