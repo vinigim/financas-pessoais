@@ -10,6 +10,7 @@ import {
   inflowsFutureValue,
   ipcaMedia,
   monthsForAverage,
+  purchasesAverage,
   scheduleFor,
   type FireResult,
   type MonthSpend,
@@ -28,11 +29,16 @@ interface Props {
   currentIndex: number
   todayISO: string
   assets: InvestableAsset[]
+  subscriptionsMonthly: number
+  subscriptionsCount: number
+  purchaseMonths: { key: string; total: number }[]
 }
 
 interface Settings {
   window: number // meses na média (0 = todos)
-  share: number // % da despesa que é sua
+  share: number // % dos Gastos do Mês que é sua
+  withSubscriptions: boolean
+  withPurchases: boolean
   manualExpense: string // vazio = usar a média
   monthlyReturn: number
   inflation: number
@@ -46,6 +52,8 @@ const IPCA_MEDIA = Math.round(ipcaMedia() * 100) / 100
 const DEFAULTS: Settings = {
   window: 12,
   share: 100,
+  withSubscriptions: true,
+  withPurchases: true,
   manualExpense: '',
   monthlyReturn: 1,
   inflation: IPCA_MEDIA,
@@ -77,7 +85,15 @@ function parseNum(s: string): number {
   return Number.isFinite(n) ? n : 0
 }
 
-export function IndependenciaView({ months, currentIndex, todayISO, assets }: Props) {
+export function IndependenciaView({
+  months,
+  currentIndex,
+  todayISO,
+  assets,
+  subscriptionsMonthly,
+  subscriptionsCount,
+  purchaseMonths,
+}: Props) {
   const [s, setS] = useState<Settings>(DEFAULTS)
 
   useEffect(() => {
@@ -102,8 +118,12 @@ export function IndependenciaView({ months, currentIndex, todayISO, assets }: Pr
   const used = monthsForAverage(months, currentIndex, s.window)
   const avgHousehold = average(used.map((m) => m.total))
   const avgMine = (avgHousehold * s.share) / 100
+  const purchases = purchasesAverage(purchaseMonths, currentIndex, s.window)
+  const subsPart = s.withSubscriptions ? subscriptionsMonthly : 0
+  const purchasesPart = s.withPurchases ? purchases.average : 0
+  const computed = avgMine + subsPart + purchasesPart
   const manual = s.manualExpense.trim() ? parseNum(s.manualExpense) : null
-  const expense = manual ?? avgMine
+  const expense = manual ?? computed
 
   const isIncluded = (a: InvestableAsset) => s.included[a.key] ?? defaultIncluded(a.name, a.group)
   // Aplicado hoje rende desde já; o que tem cronograma (a casa) rende a partir de cada entrada.
@@ -144,18 +164,38 @@ export function IndependenciaView({ months, currentIndex, todayISO, assets }: Pr
 
       {/* Despesa */}
       <Card title="Despesa mensal">
-        <p className="text-sm text-slate-400">
-          Média dos <strong className="text-slate-200">Gastos do Mês</strong> da aba Acerto
-          {used.length > 0 ? (
-            <>
-              {' '}
-              ({used.length} {used.length === 1 ? 'mês fechado' : 'meses fechados'}: {used[0].label} a{' '}
-              {used[used.length - 1].label}). O mês corrente fica fora porque ainda está sendo lançado.
-            </>
-          ) : (
-            '. Nenhum mês fechado encontrado.'
-          )}
-        </p>
+        <div className="space-y-2 text-sm">
+          <ExpenseLine
+            label="Gastos do Mês (aba Acerto)"
+            detail={
+              used.length > 0
+                ? `média de ${used.length} ${used.length === 1 ? 'mês fechado' : 'meses fechados'}, ${used[0].label} a ${used[used.length - 1].label}${s.share !== 100 ? ` · ${pct(s.share, 0)} de ${formatBRL(avgHousehold)}` : ''}`
+                : 'nenhum mês fechado'
+            }
+            value={avgMine}
+          />
+          <ExpenseLine
+            label="Assinaturas"
+            detail={`${subscriptionsCount} ativas, pelo custo mensal (anual ÷ 12)`}
+            value={subscriptionsMonthly}
+            checked={s.withSubscriptions}
+            onToggle={(v) => update({ withSubscriptions: v })}
+          />
+          <ExpenseLine
+            label="Compras"
+            detail={
+              purchases.months.length > 0
+                ? `média das parcelas de ${purchases.months.length} ${purchases.months.length === 1 ? 'mês fechado' : 'meses fechados'}`
+                : 'nenhuma parcela em meses fechados'
+            }
+            value={purchases.average}
+            checked={s.withPurchases}
+            onToggle={(v) => update({ withPurchases: v })}
+          />
+          <p className="text-xs text-slate-500">
+            O mês corrente fica fora das médias porque ainda está sendo lançado.
+          </p>
+        </div>
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
           <Field label="Meses na média">
             <select
@@ -171,7 +211,7 @@ export function IndependenciaView({ months, currentIndex, todayISO, assets }: Pr
               <option value={0}>Todos</option>
             </select>
           </Field>
-          <Field label="Sua parte (%)">
+          <Field label="Sua parte dos Gastos (%)">
             <NumberInput value={s.share} step={5} onChange={(v) => update({ share: v })} />
           </Field>
           <Field label="Ou digite um valor (R$)">
@@ -186,11 +226,7 @@ export function IndependenciaView({ months, currentIndex, todayISO, assets }: Pr
         </div>
         <div className="flex items-baseline justify-between text-sm border-t border-slate-700/50 pt-3">
           <span className="text-slate-400">
-            {manual !== null
-              ? 'Valor digitado'
-              : s.share === 100
-                ? 'Média da casa (100%)'
-                : `${pct(s.share, 0)} de ${formatBRL(avgHousehold)}`}
+            {manual !== null ? 'Valor digitado' : 'Despesa mensal usada'}
           </span>
           <span className="text-lg font-bold text-white tabular-nums">{formatBRL(expense)}</span>
         </div>
@@ -370,6 +406,43 @@ function Results({
 
 const inputCls =
   'w-full rounded-lg bg-slate-900 border border-slate-700 px-3 py-2 text-sm text-white tabular-nums focus:outline-none focus:border-blue-500'
+
+function ExpenseLine({
+  label,
+  detail,
+  value,
+  checked,
+  onToggle,
+}: {
+  label: string
+  detail: string
+  value: number
+  checked?: boolean
+  onToggle?: (v: boolean) => void
+}) {
+  const on = checked ?? true
+  return (
+    <label className={cn('flex items-start justify-between gap-3', onToggle && 'cursor-pointer')}>
+      <span className="flex items-start gap-2">
+        {onToggle && (
+          <input
+            type="checkbox"
+            checked={on}
+            onChange={(e) => onToggle(e.target.checked)}
+            className="accent-blue-500 mt-1"
+          />
+        )}
+        <span>
+          <span className="text-slate-300">{label}</span>
+          <span className="block text-xs text-slate-500">{detail}</span>
+        </span>
+      </span>
+      <span className={cn('tabular-nums', on ? 'text-slate-200' : 'text-slate-500 line-through')}>
+        {formatBRL(value)}
+      </span>
+    </label>
+  )
+}
 
 function NumberInput({ value, step, onChange }: { value: number; step: number; onChange: (v: number) => void }) {
   return (

@@ -2,16 +2,32 @@ import { getAllMonthBlocks } from '@/lib/data'
 import { listNetWorthItems, listSharedInvestments } from '@/lib/patrimonio'
 import { itemShare } from '@/lib/patrimonio-shared'
 import { monthIndex } from '@/lib/independencia-shared'
+import { listSubscriptions } from '@/lib/subscriptions'
+import { listPurchases } from '@/lib/purchases'
+import { monthlyCost } from '@/lib/subscription-shared'
+import { entriesByMonth, sumEntries } from '@/lib/purchase-shared'
 import { IndependenciaView, type InvestableAsset } from '@/components/IndependenciaView'
 
 export const dynamic = 'force-dynamic'
 
 export default async function IndependenciaPage() {
-  const [blocks, items, shared] = await Promise.all([
+  const [blocks, items, shared, subscriptions, purchases] = await Promise.all([
     getAllMonthBlocks(),
     listNetWorthItems(),
     listSharedInvestments(),
+    listSubscriptions(),
+    listPurchases(),
   ])
+
+  // Assinaturas ativas, pelo custo mensal (anual / 12 etc.).
+  const active = subscriptions.filter((x) => x.active)
+  const subscriptionsMonthly = active.reduce((sum, x) => sum + monthlyCost(x), 0)
+
+  // Compras pelas parcelas que caem em cada mês.
+  const purchaseMonths = Array.from(entriesByMonth(purchases).entries()).map(([key, entries]) => ({
+    key,
+    total: sumEntries(entries),
+  }))
 
   const months = blocks.map((b) => ({ label: b.monthLabel, total: b.totalDescontos, index: monthIndex(b.monthLabel) }))
 
@@ -40,7 +56,15 @@ export default async function IndependenciaPage() {
           Quanto você precisa ter aplicado para o rendimento pagar as despesas e ainda repor a inflação.
         </p>
       </div>
-      <IndependenciaView months={months} currentIndex={currentIndex} todayISO={todayISO} assets={assets} />
+      <IndependenciaView
+        months={months}
+        currentIndex={currentIndex}
+        todayISO={todayISO}
+        assets={assets}
+        subscriptionsMonthly={subscriptionsMonthly}
+        subscriptionsCount={active.length}
+        purchaseMonths={purchaseMonths}
+      />
     </main>
   )
 }
